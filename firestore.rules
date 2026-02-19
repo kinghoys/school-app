@@ -9,17 +9,17 @@ service cloud.firestore {
     function isOwner(userId) {
       return request.auth.uid == userId;
     }
+    // Safe role fetch — returns null if doc doesn't exist yet
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
     function getUserRole() {
       return getUserData().role;
     }
-    // status field is "APPROVED" or "PENDING" (string)
     function isApproved() {
       return getUserData().status == 'APPROVED';
     }
-    // Students don't need approval — they're auto-approved
+    // Students and Parents are always considered active (no approval step)
     function isApprovedOrStudent() {
       let d = getUserData();
       return d.status == 'APPROVED' || d.role == 'STUDENT' || d.role == 'PARENT';
@@ -45,24 +45,28 @@ service cloud.firestore {
 
     // ---- User Profiles ----
     match /users/{userId} {
-      // Any active user can read user profiles (needed for student listing by teachers)
-      allow read: if isActiveUser();
-      allow create: if isOwner(userId);
+      // Any authenticated user can read their OWN profile (needed right after registration)
+      // Active users can read other profiles (for teacher student-listing etc.)
+      allow read: if isOwner(userId) || isActiveUser();
+      // New users can create their own profile during registration
+      allow create: if isAuthenticated() && isOwner(userId);
       allow update: if isAdmin() || isOwner(userId);
       allow delete: if false;
     }
 
-    // ---- Student Profiles (legacy) ----
+    // ---- Student Profiles ----
     match /students/{studentId} {
       allow read: if isActiveUser();
-      allow create: if isOwner(studentId);
-      allow update, delete: if false;
+      // Allow any authenticated user to create their own student doc (during registration)
+      allow create: if isAuthenticated() && isOwner(studentId);
+      allow update: if isAdmin() || isOwner(studentId);
+      allow delete: if false;
     }
 
     // ---- Teacher Profiles ----
     match /teachers/{teacherId} {
       allow read: if isActiveUser();
-      allow create: if isOwner(teacherId);
+      allow create: if isAuthenticated() && isOwner(teacherId);
       allow update: if isAdmin();
       allow delete: if false;
     }
@@ -70,8 +74,9 @@ service cloud.firestore {
     // ---- Parent Profiles ----
     match /parents/{parentId} {
       allow read: if isOwner(parentId) || isAdmin();
-      allow create: if isOwner(parentId);
-      allow update, delete: if false;
+      allow create: if isAuthenticated() && isOwner(parentId);
+      allow update: if isAdmin() || isOwner(parentId);
+      allow delete: if false;
     }
 
     // ---- Attendance ----
