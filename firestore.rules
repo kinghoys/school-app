@@ -1,0 +1,151 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Helpers ----
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function getUserRole() {
+      return getUserData().role;
+    }
+    // status field is "APPROVED" or "PENDING" (string)
+    function isApproved() {
+      return getUserData().status == 'APPROVED';
+    }
+    // Students don't need approval — they're auto-approved
+    function isApprovedOrStudent() {
+      let d = getUserData();
+      return d.status == 'APPROVED' || d.role == 'STUDENT' || d.role == 'PARENT';
+    }
+    function isSuperAdmin() {
+      return isAuthenticated() && getUserRole() == 'SUPER_ADMIN' && isApproved();
+    }
+    function isAdmin() {
+      return isAuthenticated() && (getUserRole() == 'ADMIN' || getUserRole() == 'SUPER_ADMIN') && isApproved();
+    }
+    function isTeacher() {
+      return isAuthenticated() && getUserRole() == 'TEACHER' && isApproved();
+    }
+    function isStudent() {
+      return isAuthenticated() && (getUserRole() == 'STUDENT' || getUserRole() == 'PARENT');
+    }
+    function isStaff() {
+      return isTeacher() || isAdmin();
+    }
+    function isActiveUser() {
+      return isAuthenticated() && isApprovedOrStudent();
+    }
+
+    // ---- User Profiles ----
+    match /users/{userId} {
+      // Any active user can read user profiles (needed for student listing by teachers)
+      allow read: if isActiveUser();
+      allow create: if isOwner(userId);
+      allow update: if isAdmin() || isOwner(userId);
+      allow delete: if false;
+    }
+
+    // ---- Student Profiles (legacy) ----
+    match /students/{studentId} {
+      allow read: if isActiveUser();
+      allow create: if isOwner(studentId);
+      allow update, delete: if false;
+    }
+
+    // ---- Teacher Profiles ----
+    match /teachers/{teacherId} {
+      allow read: if isActiveUser();
+      allow create: if isOwner(teacherId);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ---- Parent Profiles ----
+    match /parents/{parentId} {
+      allow read: if isOwner(parentId) || isAdmin();
+      allow create: if isOwner(parentId);
+      allow update, delete: if false;
+    }
+
+    // ---- Attendance ----
+    match /attendance/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isStaff();
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    // ---- Marks ----
+    match /marks/{markId} {
+      allow read: if isActiveUser();
+      allow create: if isStaff();
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    // ---- Sessions ----
+    match /sessions/{sessionId} {
+      allow read: if isActiveUser();
+      allow create: if isStaff() && request.auth.uid == request.resource.data.createdBy;
+      allow update: if isStaff() && (resource.data.createdBy == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // ---- Classes ----
+    match /classes/{classId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // ---- Templates ----
+    match /templates/{templateId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---- Subjects ----
+    match /subjects/{subjectId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // ---- Announcements ----
+    match /announcements/{annId} {
+      allow read: if isActiveUser();
+      allow create: if isStaff();
+      allow update: if isActiveUser() && (resource.data.authorId == request.auth.uid || isAdmin());
+      allow delete: if isActiveUser() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
+    // ---- Doubts / Q&A ----
+    match /doubts/{doubtId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser();
+      allow update: if isActiveUser();
+      allow delete: if isActiveUser() && (resource.data.studentId == request.auth.uid || isAdmin());
+    }
+
+    // ---- Institution Settings ----
+    match /institution/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isSuperAdmin();
+    }
+
+    // ---- Invites ----
+    match /invites/{inviteId} {
+      allow read, write: if false;
+    }
+
+    // ---- Deny everything else ----
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
